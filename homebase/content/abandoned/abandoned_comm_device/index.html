@@ -1,0 +1,1124 @@
+<!DOCTYPE html>
+<html lang="de">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ISS Hofmann // Kommunikations-Terminal</title>
+    <script src="mqtt-min.js"></script>
+    <style>
+        @font-face {
+            font-family: 'SpaceFrigate';
+            src: url('spacefr.ttf') format('truetype');
+            font-weight: normal;
+            font-style: normal;
+        }
+
+        @font-face {
+            font-family: 'Roboto';
+            src: url('Roboto-Regular.ttf') format('truetype');
+            font-weight: 400;
+            font-style: normal;
+        }
+
+        @font-face {
+            font-family: 'Roboto';
+            src: url('Roboto-Bold.ttf') format('truetype');
+            font-weight: 700;
+            font-style: normal;
+        }
+
+        :root {
+            --bg-void: #02060d;
+            --bg-panel: rgba(5, 36, 48, 0.78);
+            --bg-panel-inner: rgba(2, 18, 26, 0.85);
+            --cyan: #00f6ff;
+            --cyan-dim: rgba(0, 246, 255, 0.35);
+            --cyan-soft: #9ceeff;
+            --green: #15e84b;
+            --amber: #ffcc00;
+            --crimson: #f00c4d;
+            --text-main: #ffffff;
+            --text-muted: #8ec5d6;
+        }
+
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        html,
+        body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            overscroll-behavior: none;
+            background-color: var(--bg-void);
+            color: var(--text-main);
+            font-family: 'Roboto', sans-serif;
+            touch-action: manipulation;
+        }
+
+        /* Background circuit texture matching cockpit console/floppy screens */
+        .bg-layer {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            background:
+                radial-gradient(circle at 50% 45%, rgba(10, 62, 82, 0.45) 0%, rgba(3, 14, 24, 0.92) 68%, #010409 100%);
+            overflow: hidden;
+        }
+
+        .bg-circuit {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            opacity: 0.55;
+        }
+
+        .scanline-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 1;
+            pointer-events: none;
+            background: repeating-linear-gradient(to bottom,
+                    rgba(0, 246, 255, 0.018) 0px,
+                    rgba(0, 246, 255, 0.018) 1px,
+                    transparent 1px,
+                    transparent 4px);
+        }
+
+        /* Viewport container */
+        .viewport {
+            position: relative;
+            z-index: 2;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: clamp(12px, 2.5vw, 28px);
+        }
+
+        /* Main HUD panel with chamfered corner brackets */
+        .hud-frame {
+            position: relative;
+            width: 100%;
+            max-width: 980px;
+            height: 100%;
+            max-height: 760px;
+            background: var(--bg-panel);
+            border: 1.5px solid rgba(0, 246, 255, 0.72);
+            box-shadow:
+                0 0 35px rgba(0, 246, 255, 0.14),
+                inset 0 0 40px rgba(0, 45, 62, 0.65);
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: clamp(18px, 3vw, 34px) clamp(20px, 3.5vw, 40px);
+            backdrop-filter: blur(4px);
+        }
+
+        /* Corner L-brackets */
+        .corner {
+            position: absolute;
+            width: 34px;
+            height: 34px;
+            pointer-events: none;
+            z-index: 3;
+        }
+
+        .corner::before,
+        .corner::after {
+            content: '';
+            position: absolute;
+            background: var(--cyan);
+            box-shadow: 0 0 10px rgba(0, 246, 255, 0.7);
+        }
+
+        .corner-tl {
+            top: -2px;
+            left: -2px;
+        }
+
+        .corner-tl::before {
+            top: 0;
+            left: 0;
+            width: 34px;
+            height: 5px;
+        }
+
+        .corner-tl::after {
+            top: 0;
+            left: 0;
+            width: 5px;
+            height: 34px;
+        }
+
+        .corner-tr {
+            top: -2px;
+            right: -2px;
+        }
+
+        .corner-tr::before {
+            top: 0;
+            right: 0;
+            width: 34px;
+            height: 5px;
+        }
+
+        .corner-tr::after {
+            top: 0;
+            right: 0;
+            width: 5px;
+            height: 34px;
+        }
+
+        .corner-bl {
+            bottom: -2px;
+            left: -2px;
+        }
+
+        .corner-bl::before {
+            bottom: 0;
+            left: 0;
+            width: 34px;
+            height: 5px;
+        }
+
+        .corner-bl::after {
+            bottom: 0;
+            left: 0;
+            width: 5px;
+            height: 34px;
+        }
+
+        .corner-br {
+            bottom: -2px;
+            right: -2px;
+        }
+
+        .corner-br::before {
+            bottom: 0;
+            right: 0;
+            width: 34px;
+            height: 5px;
+        }
+
+        .corner-br::after {
+            bottom: 0;
+            right: 0;
+            width: 5px;
+            height: 34px;
+        }
+
+        /* Decorative diagonal hatch stripes on top and bottom borders */
+        .border-hatch {
+            position: absolute;
+            height: 6px;
+            width: 88px;
+            pointer-events: none;
+            background: repeating-linear-gradient(-55deg,
+                    var(--cyan) 0px,
+                    var(--cyan) 5px,
+                    transparent 5px,
+                    transparent 11px);
+            filter: drop-shadow(0 0 5px rgba(0, 246, 255, 0.7));
+        }
+
+        .border-hatch-top {
+            top: -3px;
+            left: 16%;
+        }
+
+        .border-hatch-bottom {
+            bottom: -3px;
+            right: 16%;
+        }
+
+        /* Header */
+        .hud-header {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .header-top-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .hud-title {
+            margin: 0;
+            font-family: 'SpaceFrigate', 'Roboto', sans-serif;
+            font-size: clamp(1.2rem, 2.8vw, 2rem);
+            letter-spacing: 0.1em;
+            color: var(--text-main);
+            text-shadow: 0 0 12px rgba(0, 246, 255, 0.45);
+        }
+
+        .link-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 12px;
+            border: 1px solid var(--cyan-dim);
+            background: rgba(0, 14, 22, 0.78);
+            font-size: 0.8rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: var(--text-muted);
+        }
+
+        .link-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: var(--amber);
+            box-shadow: 0 0 8px var(--amber);
+            transition: background-color 0.3s ease, box-shadow 0.3s ease;
+        }
+
+        .link-badge.connected .link-dot {
+            background: var(--green);
+            box-shadow: 0 0 10px var(--green);
+        }
+
+        .link-badge.connected {
+            color: var(--cyan-soft);
+            border-color: rgba(21, 232, 75, 0.5);
+        }
+
+        .link-badge.disconnected .link-dot {
+            background: var(--crimson);
+            box-shadow: 0 0 10px var(--crimson);
+        }
+
+        .link-badge.disconnected {
+            border-color: rgba(240, 12, 77, 0.55);
+        }
+
+        .header-divider {
+            width: 100%;
+            height: 1.5px;
+            background: linear-gradient(to right,
+                    rgba(255, 255, 255, 0.92) 0%,
+                    rgba(255, 255, 255, 0.92) 85%,
+                    rgba(0, 246, 255, 0.25) 100%);
+        }
+
+        /* Main content layout */
+        .hud-body {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-evenly;
+            gap: clamp(14px, 2.2vh, 26px);
+            padding: clamp(10px, 2vh, 20px) 0;
+            min-height: 0;
+        }
+
+        /* Oxygen panel */
+        .panel-block {
+            background: var(--bg-panel-inner);
+            border: 1px solid rgba(0, 246, 255, 0.38);
+            padding: clamp(14px, 2.4vw, 24px);
+            position: relative;
+        }
+
+        .oxygen-header {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 16px;
+            margin-bottom: 14px;
+            padding-bottom: 10px;
+            border-bottom: 1.5px dotted rgba(0, 220, 255, 0.5);
+        }
+
+        .section-label {
+            font-family: 'SpaceFrigate', 'Roboto', sans-serif;
+            font-size: clamp(0.9rem, 1.8vw, 1.25rem);
+            letter-spacing: 0.1em;
+            color: var(--cyan-soft);
+            text-transform: uppercase;
+        }
+
+        .oxygen-value-wrap {
+            display: flex;
+            align-items: baseline;
+            gap: 10px;
+        }
+
+        .oxygen-status-tag {
+            font-size: 0.78rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            padding: 3px 10px;
+            background: var(--green);
+            color: #031407;
+            transition: background-color 0.3s ease, color 0.3s ease;
+        }
+
+        .oxygen-status-tag.warn {
+            background: var(--amber);
+            color: #1c1400;
+        }
+
+        .oxygen-status-tag.critical {
+            background: var(--crimson);
+            color: #ffffff;
+            animation: alertPulse 1.1s infinite ease-in-out;
+        }
+
+        .oxygen-status-tag.standby {
+            background: rgba(0, 246, 255, 0.18);
+            color: var(--cyan-soft);
+            border: 1px solid var(--cyan-dim);
+        }
+
+        .oxygen-percent {
+            font-family: 'SpaceFrigate', 'Roboto', sans-serif;
+            font-size: clamp(1.9rem, 4.4vw, 3.1rem);
+            line-height: 1;
+            color: var(--text-main);
+            text-shadow: 0 0 14px rgba(0, 246, 255, 0.45);
+            min-width: 4.5ch;
+            text-align: right;
+        }
+
+        /* Segmented sci-fi bar */
+        .oxygen-bar-outer {
+            position: relative;
+            width: 100%;
+            height: clamp(32px, 5vh, 46px);
+            background: rgba(0, 10, 16, 0.95);
+            border: 1.5px solid var(--cyan);
+            padding: 4px;
+            box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.85);
+        }
+
+        .oxygen-bar-track {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 38, 52, 0.35);
+            overflow: hidden;
+        }
+
+        .oxygen-bar-fill {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, #0b8f30 0%, var(--green) 100%);
+            box-shadow: 0 0 16px rgba(21, 232, 75, 0.65);
+            transition: width 0.55s ease, background 0.35s ease, box-shadow 0.35s ease;
+        }
+
+        .oxygen-bar-fill.warn {
+            background: linear-gradient(90deg, #b88600 0%, var(--amber) 100%);
+            box-shadow: 0 0 16px rgba(255, 204, 0, 0.65);
+        }
+
+        .oxygen-bar-fill.critical {
+            background: linear-gradient(90deg, #990430 0%, var(--crimson) 100%);
+            box-shadow: 0 0 18px rgba(240, 12, 77, 0.85);
+            animation: alertPulse 1.1s infinite ease-in-out;
+        }
+
+        /* Segment tick overlay */
+        .oxygen-bar-segments {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            background: repeating-linear-gradient(to right,
+                    transparent 0%,
+                    transparent calc(5% - 2px),
+                    rgba(2, 10, 18, 0.72) calc(5% - 2px),
+                    rgba(2, 10, 18, 0.72) 5%);
+        }
+
+        .oxygen-scale {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 6px;
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            letter-spacing: 0.08em;
+        }
+
+        /* Action cards grid */
+        .actions-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: clamp(14px, 2.2vw, 24px);
+            flex: 1;
+            min-height: 0;
+        }
+
+        @media (max-width: 720px),
+        (orientation: portrait) {
+            .actions-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .action-card {
+            background: var(--bg-panel-inner);
+            border: 1px solid rgba(0, 246, 255, 0.38);
+            padding: clamp(14px, 2.2vw, 22px);
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 14px;
+        }
+
+        .card-header {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding-bottom: 10px;
+            border-bottom: 1.5px dotted rgba(0, 220, 255, 0.45);
+        }
+
+        .card-subtitle {
+            font-size: clamp(0.85rem, 1.3vw, 0.98rem);
+            color: var(--text-muted);
+            line-height: 1.35;
+        }
+
+        .card-action-zone {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: stretch;
+            gap: 10px;
+        }
+
+        /* Sci-fi tactile button matching log_de.png / data1_1_de.png */
+        .sci-btn {
+            position: relative;
+            width: 100%;
+            min-height: clamp(68px, 10vh, 92px);
+            padding: 14px 22px;
+            background: rgba(0, 12, 18, 0.92);
+            border: 2.5px solid var(--cyan);
+            color: var(--text-main);
+            font-family: 'SpaceFrigate', 'Roboto', sans-serif;
+            font-size: clamp(0.92rem, 1.55vw, 1.18rem);
+            letter-spacing: 0.08em;
+            line-height: 1.35;
+            text-transform: uppercase;
+            cursor: pointer;
+            box-shadow:
+                0 0 16px rgba(0, 246, 255, 0.2),
+                inset 0 0 18px rgba(0, 246, 255, 0.08);
+            transition: transform 0.1s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        .sci-btn::before,
+        .sci-btn::after {
+            content: '';
+            position: absolute;
+            width: 6px;
+            height: 22px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: var(--cyan);
+        }
+
+        .sci-btn::before {
+            left: 0;
+        }
+
+        .sci-btn::after {
+            right: 0;
+        }
+
+        .sci-btn:hover {
+            background: rgba(4, 52, 68, 0.92);
+            box-shadow:
+                0 0 22px rgba(0, 246, 255, 0.42),
+                inset 0 0 20px rgba(0, 246, 255, 0.18);
+        }
+
+        .sci-btn:active {
+            transform: scale(0.98);
+            background: rgba(0, 120, 145, 0.65);
+        }
+
+        .sci-btn-alert {
+            background: rgba(4, 44, 48, 0.94);
+            border-color: var(--green);
+            box-shadow:
+                0 0 22px rgba(21, 232, 75, 0.35),
+                inset 0 0 20px rgba(21, 232, 75, 0.15);
+            animation: readyGlow 1.8s infinite ease-in-out;
+        }
+
+        .sci-btn-alert::before,
+        .sci-btn-alert::after {
+            background: var(--green);
+        }
+
+        .sci-btn-alert:hover {
+            background: rgba(10, 74, 58, 0.95);
+            box-shadow:
+                0 0 28px rgba(21, 232, 75, 0.55),
+                inset 0 0 22px rgba(21, 232, 75, 0.25);
+        }
+
+        .feedback-line {
+            min-height: 1.3em;
+            font-size: 0.85rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-align: center;
+            color: var(--cyan-soft);
+            opacity: 0;
+            transition: opacity 0.25s ease;
+        }
+
+        .feedback-line.visible {
+            opacity: 1;
+        }
+
+        .feedback-line.success {
+            color: var(--green);
+        }
+
+        .standby-box {
+            min-height: clamp(68px, 10vh, 92px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 14px 18px;
+            border: 1px dashed rgba(0, 246, 255, 0.32);
+            background: rgba(0, 18, 28, 0.45);
+            color: var(--text-muted);
+            font-size: 0.92rem;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        /* Footer */
+        .hud-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding-top: 8px;
+            border-top: 1px solid rgba(0, 246, 255, 0.22);
+            font-size: 0.76rem;
+            color: var(--text-muted);
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+        }
+
+        @keyframes alertPulse {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.62;
+            }
+        }
+
+        @keyframes readyGlow {
+
+            0%,
+            100% {
+                box-shadow: 0 0 18px rgba(21, 232, 75, 0.32), inset 0 0 16px rgba(21, 232, 75, 0.14);
+            }
+
+            50% {
+                box-shadow: 0 0 30px rgba(21, 232, 75, 0.65), inset 0 0 24px rgba(21, 232, 75, 0.25);
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div class="bg-layer" aria-hidden="true">
+        <svg class="bg-circuit" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
+            <defs>
+                <filter id="glow">
+                    <feGaussianBlur stdDeviation="2.5" result="blur" />
+                    <feMerge>
+                        <feMergeNode in="blur" />
+                        <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                </filter>
+            </defs>
+            <!-- Circuit traces & nodes matching background.png -->
+            <g stroke="#0e485c" stroke-width="1.5" fill="none">
+                <path d="M0 120 H180 L230 170 H410" />
+                <path d="M0 260 H120 L165 215 H310 L345 250 H520" />
+                <path d="M1200 140 H980 L920 200 H760" />
+                <path d="M1200 620 H1020 L950 550 H780" />
+                <path d="M80 800 V640 L140 580 V440" />
+                <path d="M1110 0 V180 L1050 240 V420" />
+                <path d="M560 0 V140 L600 180 V300" />
+                <path d="M640 800 V660 L600 620 V500" />
+                <path d="M220 800 V700 L270 650 H420" />
+            </g>
+            <!-- Telemetry vertical ladder bar -->
+            <g fill="#0c3a4c" opacity="0.55">
+                <rect x="615" y="40" width="44" height="7" />
+                <rect x="615" y="56" width="44" height="7" />
+                <rect x="615" y="72" width="44" height="7" />
+                <rect x="615" y="88" width="44" height="7" />
+                <rect x="615" y="104" width="44" height="7" />
+                <rect x="615" y="680" width="44" height="7" />
+                <rect x="615" y="696" width="44" height="7" />
+                <rect x="615" y="712" width="44" height="7" />
+                <rect x="615" y="728" width="44" height="7" />
+            </g>
+            <!-- Subtle chevron arrows -->
+            <g fill="#124e63" opacity="0.55">
+                <polygon points="340,620 356,596 372,620" />
+                <polygon points="340,592 356,568 372,592" />
+                <polygon points="840,180 856,204 872,180" />
+                <polygon points="840,208 856,232 872,208" />
+            </g>
+            <!-- Glowing nodes -->
+            <g fill="#1be7ff" filter="url(#glow)" opacity="0.65">
+                <circle cx="410" cy="170" r="3" />
+                <circle cx="760" cy="200" r="3" />
+                <circle cx="950" cy="550" r="3.5" />
+                <circle cx="140" cy="440" r="3" />
+                <circle cx="420" cy="650" r="3" />
+            </g>
+        </svg>
+    </div>
+    <div class="scanline-overlay" aria-hidden="true"></div>
+
+    <main class="viewport">
+        <section class="hud-frame" aria-label="ISS Hofmann Kommunikations-Terminal">
+            <span class="corner corner-tl"></span>
+            <span class="corner corner-tr"></span>
+            <span class="corner corner-bl"></span>
+            <span class="corner corner-br"></span>
+            <span class="border-hatch border-hatch-top"></span>
+            <span class="border-hatch border-hatch-bottom"></span>
+
+            <!-- Header -->
+            <header class="hud-header">
+                <div class="header-top-row">
+                    <h1 class="hud-title">AUSSENTEAM - ISS HOFMANN</h1>
+                    <div id="linkBadge" class="link-badge">
+                        <span class="link-dot"></span>
+                        <span id="linkText">VERBINDE...</span>
+                    </div>
+                </div>
+                <div class="header-divider"></div>
+            </header>
+
+            <!-- Main Body -->
+            <div class="hud-body">
+                <!-- 1. Oxygen Status -->
+                <section class="panel-block" aria-label="Sauerstoffvorrat">
+                    <div class="oxygen-header">
+                        <span class="section-label">Sauerstoffvorrat (O&#8322;)</span>
+                        <div class="oxygen-value-wrap">
+                            <span id="oxygenStatusTag" class="oxygen-status-tag standby">Warte auf Signal</span>
+                            <span id="oxygenPercent" class="oxygen-percent">--%</span>
+                        </div>
+                    </div>
+                    <div class="oxygen-bar-outer" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+                        aria-valuenow="0" id="oxygenProgressBar">
+                        <div class="oxygen-bar-track">
+                            <div id="oxygenBarFill" class="oxygen-bar-fill"></div>
+                            <div class="oxygen-bar-segments"></div>
+                        </div>
+                    </div>
+                    <div class="oxygen-scale">
+                        <span>0% KRITISCH</span>
+                        <span>25%</span>
+                        <span>50%</span>
+                        <span>75%</span>
+                        <span>100% OPTIMAL</span>
+                    </div>
+                </section>
+
+                <!-- 2 & 3. Controls -->
+                <div class="actions-grid">
+                    <!-- Feature 2: Request Mission Control -->
+                    <section class="action-card" aria-label="Mission Control Anfrage">
+                        <div class="card-header">
+                            <span class="section-label">Mission Control</span>
+                            <span class="card-subtitle">Hilfe von der Einsatzleitung auf der ISS Riddle
+                                anfordern.</span>
+                        </div>
+                        <div class="card-action-zone">
+                            <button id="helpBtn" type="button" class="sci-btn">
+                                Hilfe von ISS Riddle anfordern
+                            </button>
+                            <div id="helpFeedback" class="feedback-line" aria-live="polite"></div>
+                        </div>
+                    </section>
+
+                    <!-- Feature 3: Incoming Hint Forwarder -->
+                    <section class="action-card" aria-label="Kommunikationssystem der ISS Hofmann">
+                        <div class="card-header">
+                            <span class="section-label">Daten-Relais</span>
+                            <span class="card-subtitle">Eingehende Nachrichten an die ISS Hofmann weiterleiten.</span>
+                        </div>
+                        <div class="card-action-zone">
+                            <div id="commsStandby" class="standby-box">
+                                Keine eingehende Nachricht
+                            </div>
+                            <button id="commsForwardBtn" type="button" class="sci-btn sci-btn-alert hidden">
+                                Auf Kommunikationssystem der ISS Hofmann anzeigen
+                            </button>
+                            <div id="commsFeedback" class="feedback-line" aria-live="polite"></div>
+                        </div>
+                    </section>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <footer class="hud-footer">
+                <span>DEVICE ID: Latest Standardcomm Device (LSD) </span>
+                <span>SUBSYSTEM: LEBENSERHALTUNG &amp; FUNK</span>
+            </footer>
+        </section>
+    </main>
+
+    <script>
+        (function () {
+            'use strict';
+
+            const params = new URLSearchParams(window.location.search);
+            const brokerUrl = params.get('broker') || 'ws://192.168.5.11:8083';
+            const DEVICE_ID = 'abandoned_watch';
+
+            const options = {
+                clean: true,
+                connectTimeout: 4000,
+                reconnectPeriod: 3000,
+                clientId: `${DEVICE_ID}_${Math.random().toString(16).substring(2, 8)}`,
+                username: 'outpost',
+                password: 'CallingHome'
+            };
+
+            // DOM elements
+            const linkBadge = document.getElementById('linkBadge');
+            const linkText = document.getElementById('linkText');
+            const oxygenPercentEl = document.getElementById('oxygenPercent');
+            const oxygenBarFill = document.getElementById('oxygenBarFill');
+            const oxygenProgressBar = document.getElementById('oxygenProgressBar');
+            const oxygenStatusTag = document.getElementById('oxygenStatusTag');
+
+            const helpBtn = document.getElementById('helpBtn');
+            const helpFeedback = document.getElementById('helpFeedback');
+
+            const commsStandby = document.getElementById('commsStandby');
+            const commsForwardBtn = document.getElementById('commsForwardBtn');
+            const commsFeedback = document.getElementById('commsFeedback');
+
+            // State
+            let pendingDisplayMessage = null;
+            let helpFeedbackTimer = null;
+            let commsFeedbackTimer = null;
+            let audioCtx = null;
+
+            function getAudioContext() {
+                if (audioCtx) {
+                    return audioCtx;
+                }
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) {
+                    return null;
+                }
+                audioCtx = new AudioCtx();
+                return audioCtx;
+            }
+
+            function unlockAudio() {
+                const ctx = getAudioContext();
+                if (ctx && ctx.state === 'suspended') {
+                    ctx.resume().catch(() => { });
+                }
+            }
+
+            ['pointerdown', 'touchstart', 'keydown'].forEach((evt) => {
+                window.addEventListener(evt, unlockAudio, { passive: true });
+            });
+
+            function scheduleTone(ctx, freq, startOffset, duration, peakGain) {
+                const startTime = ctx.currentTime + startOffset;
+                const osc = ctx.createOscillator();
+                const harmonic = ctx.createOscillator();
+                const gain = ctx.createGain();
+
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, startTime);
+
+                harmonic.type = 'triangle';
+                harmonic.frequency.setValueAtTime(freq * 2, startTime);
+
+                gain.gain.setValueAtTime(0.0001, startTime);
+                gain.gain.exponentialRampToValueAtTime(peakGain, startTime + 0.015);
+                gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+                const harmonicGain = ctx.createGain();
+                harmonicGain.gain.setValueAtTime(0.18, startTime);
+
+                osc.connect(gain);
+                harmonic.connect(harmonicGain);
+                harmonicGain.connect(gain);
+                gain.connect(ctx.destination);
+
+                osc.start(startTime);
+                harmonic.start(startTime);
+                osc.stop(startTime + duration + 0.02);
+                harmonic.stop(startTime + duration + 0.02);
+            }
+
+            function playNotificationSound() {
+                try {
+                    const ctx = getAudioContext();
+                    if (!ctx) {
+                        return;
+                    }
+                    if (ctx.state === 'suspended') {
+                        ctx.resume().catch(() => { });
+                    }
+                    // Ascending sci-fi comm chime + echo ping
+                    scheduleTone(ctx, 880.0, 0.00, 0.18, 0.28);
+                    scheduleTone(ctx, 1108.73, 0.11, 0.18, 0.28);
+                    scheduleTone(ctx, 1318.51, 0.22, 0.30, 0.32);
+                    scheduleTone(ctx, 1318.51, 0.54, 0.14, 0.20);
+                    scheduleTone(ctx, 1760.0, 0.65, 0.34, 0.24);
+                } catch (err) {
+                    console.warn('Unable to play notification sound:', err);
+                }
+            }
+
+            function setLinkState(state, label) {
+                linkBadge.classList.remove('connected', 'disconnected');
+                if (state) {
+                    linkBadge.classList.add(state);
+                }
+                linkText.textContent = label;
+            }
+
+            const FEEDBACK_DURATION_MS = 10000;
+
+            function showFeedback(el, text, isSuccess, timerRefSetter, existingTimer) {
+                if (existingTimer) {
+                    clearTimeout(existingTimer);
+                }
+                el.textContent = text;
+                el.classList.toggle('success', Boolean(isSuccess));
+                el.classList.add('visible');
+                const newTimer = setTimeout(() => {
+                    el.classList.remove('visible');
+                }, FEEDBACK_DURATION_MS);
+                timerRefSetter(newTimer);
+            }
+
+            function updateOxygen(rawValue) {
+                const numeric = Number(rawValue);
+                if (!Number.isFinite(numeric)) {
+                    return;
+                }
+                const pct = Math.max(0, Math.min(100, Math.round(numeric)));
+
+                oxygenPercentEl.textContent = `${pct}%`;
+                oxygenBarFill.style.width = `${pct}%`;
+                oxygenProgressBar.setAttribute('aria-valuenow', String(pct));
+
+                oxygenBarFill.classList.remove('warn', 'critical');
+                oxygenStatusTag.classList.remove('warn', 'critical', 'standby');
+
+                if (pct <= 20) {
+                    oxygenBarFill.classList.add('critical');
+                    oxygenStatusTag.classList.add('critical');
+                    oxygenStatusTag.textContent = 'Kritisch';
+                } else if (pct <= 50) {
+                    oxygenBarFill.classList.add('warn');
+                    oxygenStatusTag.classList.add('warn');
+                    oxygenStatusTag.textContent = 'Niedrig';
+                } else {
+                    oxygenStatusTag.textContent = 'Stabil';
+                }
+            }
+
+            function resetOxygenDisplay() {
+                oxygenPercentEl.textContent = '--%';
+                oxygenBarFill.style.width = '0%';
+                oxygenProgressBar.setAttribute('aria-valuenow', '0');
+                oxygenBarFill.classList.remove('warn', 'critical');
+                oxygenStatusTag.classList.remove('warn', 'critical');
+                oxygenStatusTag.classList.add('standby');
+                oxygenStatusTag.textContent = 'Warte auf Signal';
+            }
+
+            function setPendingHint(displayText) {
+                pendingDisplayMessage = displayText;
+                commsStandby.classList.add('hidden');
+                commsForwardBtn.classList.remove('hidden');
+                playNotificationSound();
+            }
+
+            function clearPendingHint() {
+                pendingDisplayMessage = null;
+                commsForwardBtn.classList.add('hidden');
+                commsStandby.classList.remove('hidden');
+            }
+
+            // Connect to MQTT broker
+            const client = mqtt.connect(brokerUrl, options);
+
+            client.on('connect', function () {
+                console.log('Connected to MQTT:', brokerUrl);
+                setLinkState('connected', 'VERBINDUNG AKTIV');
+
+                client.subscribe(['ToDevice/Oxygen', `ToDevice/${DEVICE_ID}`, 'ToDevice/All'], function (err) {
+                    if (err) {
+                        console.error('Subscription error:', err);
+                        return;
+                    }
+                    console.log('Subscribed to ToDevice/Oxygen, ToDevice/abandoned_watch, ToDevice/All');
+                    client.publish('FromDevice/' + options.clientId, 'Connected');
+                });
+            });
+
+            client.on('reconnect', function () {
+                setLinkState('', 'VERBINDE NEU...');
+            });
+
+            client.on('offline', function () {
+                setLinkState('disconnected', 'OFFLINE');
+            });
+
+            client.on('close', function () {
+                setLinkState('disconnected', 'GETRENNT');
+            });
+
+            client.on('error', function (err) {
+                console.error('MQTT error:', err);
+                setLinkState('disconnected', 'FEHLER');
+            });
+
+            client.on('message', function (topic, message) {
+                let msg;
+                try {
+                    msg = JSON.parse(message.toString());
+                } catch (err) {
+                    console.warn('Invalid JSON on topic', topic, err);
+                    return;
+                }
+
+                if (topic === 'ToDevice/Oxygen') {
+                    if (msg && msg.oxygenRemaining !== undefined && msg.oxygenRemaining !== null) {
+                        updateOxygen(msg.oxygenRemaining);
+                    }
+                    return;
+                }
+
+                if (topic === `ToDevice/${DEVICE_ID}`) {
+                    if (msg && typeof msg.display === 'string' && msg.display.length > 0) {
+                        setPendingHint(msg.display);
+                    }
+                    return;
+                }
+
+                if (topic === 'ToDevice/All') {
+                    if (msg && msg.gameState === 'RESET') {
+                        clearPendingHint();
+                        resetOxygenDisplay();
+                    }
+                }
+            });
+
+            // Feature 2: Request Mission Control
+            helpBtn.addEventListener('click', function () {
+                const payload = JSON.stringify({
+                    help: 'requested',
+                    id: DEVICE_ID
+                });
+
+                client.publish('ToDevice/Help', payload, function (err) {
+                    if (err) {
+                        console.error('Publish error on ToDevice/Help:', err);
+                        showFeedback(
+                            helpFeedback,
+                            'Sendefehler – Verbindung prüfen',
+                            false,
+                            (t) => { helpFeedbackTimer = t; },
+                            helpFeedbackTimer
+                        );
+                        return;
+                    }
+                    showFeedback(
+                        helpFeedback,
+                        'Hilfe angefordert - Rückmeldung folgt in Kürze',
+                        true,
+                        (t) => { helpFeedbackTimer = t; },
+                        helpFeedbackTimer
+                    );
+                });
+            });
+
+            // Feature 3: Forward hint to ISS Hofmann Comms
+            commsForwardBtn.addEventListener('click', function () {
+                if (pendingDisplayMessage === null) {
+                    clearPendingHint();
+                    return;
+                }
+
+                const payload = JSON.stringify({
+                    id: DEVICE_ID,
+                    display: pendingDisplayMessage
+                });
+
+                // Immediately hide the button and clear pending state
+                clearPendingHint();
+
+                client.publish('ToDevice/Comms', payload, function (err) {
+                    if (err) {
+                        console.error('Publish error on ToDevice/Comms:', err);
+                        showFeedback(
+                            commsFeedback,
+                            'Sendefehler – Verbindung prüfen',
+                            false,
+                            (t) => { commsFeedbackTimer = t; },
+                            commsFeedbackTimer
+                        );
+                        return;
+                    }
+                    showFeedback(
+                        commsFeedback,
+                        'Auf Kommunikationssystem übertragen',
+                        true,
+                        (t) => { commsFeedbackTimer = t; },
+                        commsFeedbackTimer
+                    );
+                });
+            });
+        })();
+    </script>
+</body>
+
+</html>
